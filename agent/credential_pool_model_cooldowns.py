@@ -107,25 +107,34 @@ def merge_model_cooldowns(*maps: Any) -> dict[str, float]:
 
 class CredentialPoolModelCooldownMixin:
     def token_is_blocked(self, token: str, *, model: Optional[str] = None) -> bool:
-        """Whether a pool cooldown blocks *token* for *model*: a cooldown on that model, or a
-        credential-wide 429 bench (a spent plan window refuses every model).
+        """Whether a pool cooldown blocks *token* for *model* (see :meth:`token_cooldown`).
 
         Closes the paths that hand out a native Anthropic token without
         selecting it from the pool (env / borrowed credentials). Tokens the
         pool does not know fail open: no row can attribute a cooldown to them.
         """
+        return self.token_cooldown(token, model=model) is not None
+
+    def token_cooldown(self, token: str, *, model: Optional[str] = None) -> Optional[tuple[bool, float]]:
+        """``(account_wide, until)`` for the latest cooldown blocking *token* on *model*, else ``None``.
+
+        *account_wide* is a credential-wide 429 bench (a spent plan window refuses every model);
+        otherwise the bench is a cooldown on *model* alone.
+        """
         from agent.credential_pool import _exhausted_until
 
         now = time.time()
+        benches: list[tuple[bool, float]] = []
         with self._lock:
             sole = self._is_sole_credential()
-            return any(
-                entry.runtime_api_key == token and (
-                    model_cooldown_until(entry, model) is not None
-                    or (entry.last_error_code == 429 and (_exhausted_until(entry, sole_credential=sole) or 0) > now)
-                )
-                for entry in self._entries
-            )
+            for entry in self._entries:
+                if entry.runtime_api_key != token:
+                    continue
+                if entry.last_error_code == 429 and (until := _exhausted_until(entry, sole_credential=sole) or 0) > now:
+                    benches.append((True, until))
+                if (until := model_cooldown_until(entry, model)) is not None:
+                    benches.append((False, until))
+        return max(benches, key=lambda bench: bench[1]) if benches else None
 
     def _is_model_scoped_failure(
         self, status_code: Optional[int], model: Optional[str], failure_reason: Optional[str],

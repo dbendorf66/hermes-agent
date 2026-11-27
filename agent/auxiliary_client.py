@@ -3043,8 +3043,8 @@ def _try_anthropic(explicit_api_key: Optional[str | Callable[[], str]] = None,
     from hermes_cli.runtime_provider import anthropic_foundry_key  # Foundry: never the OAuth token (#154242)
     if explicit_api_key or base_url_host_matches(base_url, "azure.com"):
         token = explicit_api_key or anthropic_foundry_key(model_cfg, base_url, requested_model or model)
-    else:  # pool absent/empty: legacy resolver so a dead entry can't wedge aux
-        token = _pool_runtime_api_key(entry) if entry is not None else resolve_anthropic_token()
+    else:  # no usable pool row: legacy resolver, model-scoped so a benched env/borrowed token stays out
+        token = _pool_runtime_api_key(entry) if entry is not None else resolve_anthropic_token(model=_normalize_resolved_model(requested_model or model, "anthropic"))
     if not token:
         return None, None
     from agent.anthropic_credentials import _is_oauth_token
